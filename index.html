@@ -1,0 +1,221 @@
+<!DOCTYPE html>
+<html>
+<head>
+<meta charset="UTF-8">
+<title>UFO CHAOS HARD MODE</title>
+<style>
+body { margin:0; background:black; overflow:hidden; }
+canvas { display:block; margin:auto; background:#000; }
+</style>
+</head>
+<body>
+<canvas id="game"></canvas>
+
+<script>
+const canvas=document.getElementById("game");
+const ctx=canvas.getContext("2d");
+canvas.width=800; canvas.height=600;
+
+/* ================= MUSIC ================= */
+const audioCtx=new (window.AudioContext||window.webkitAudioContext)();
+let musicMode="normal";
+
+function note(freq,time=0.2,type="sawtooth",vol=0.1){
+  const o=audioCtx.createOscillator();
+  const g=audioCtx.createGain();
+  o.type=type; o.frequency.value=freq;
+  g.gain.value=vol;
+  o.connect(g); g.connect(audioCtx.destination);
+  o.start();
+  g.gain.exponentialRampToValueAtTime(0.0001,audioCtx.currentTime+time);
+  o.stop(audioCtx.currentTime+time);
+}
+
+// layered music engine
+setInterval(()=>{
+  if(musicMode==="normal"){
+    note(110,0.2,"square",0.1);
+    setTimeout(()=>note(220,0.15,"sawtooth",0.08),100);
+    setTimeout(()=>note(330,0.1,"triangle",0.05),200);
+  }
+  if(musicMode==="boss"){
+    note(90,0.3,"sawtooth",0.15);
+    setTimeout(()=>note(180,0.2,"square",0.1),120);
+    setTimeout(()=>note(70,0.3,"sine",0.1),240);
+  }
+  if(musicMode==="final"){
+    note(140,0.2,"sawtooth",0.2);
+    setTimeout(()=>note(280,0.1,"square",0.15),80);
+    setTimeout(()=>note(420,0.1,"triangle",0.1),160);
+  }
+},300);
+
+/* ================= PLAYER ================= */
+let upgrades=JSON.parse(localStorage.getItem("ufoUpgrades"))||{
+  fireRate:1,speed:5,damage:1,pizza:false
+};
+const player={x:400,y:500,hp:100};
+
+/* ================= INPUT ================= */
+const keys={};
+document.addEventListener("keydown",e=>keys[e.key]=true);
+document.addEventListener("keyup",e=>keys[e.key]=false);
+
+/* ================= OBJECTS ================= */
+let bullets=[],enemyBullets=[],cows=[],spongeEnemies=[],heals=[];
+let boss=null,finalBoss=null;
+let startTime=Date.now();
+let lastHeal=0;
+let shootCD=0;
+
+/* ================= SHOOT ================= */
+function shoot(){
+  if(shootCD>0) return;
+  shootCD=12/upgrades.fireRate;
+  bullets.push({
+    x:player.x,y:player.y,dy:-7,
+    type:upgrades.pizza?"pizza":"normal"
+  });
+}
+
+/* ================= ENEMIES ================= */
+function spawnCow(){ cows.push({x:Math.random()*750,y:-30,hp:3}); }
+function spawnSponge(){ spongeEnemies.push({x:Math.random()*700,y:-30,hp:25}); }
+
+/* ================= BOSSES ================= */
+function spawnBoss(){ boss={x:300,y:50,hp:250,dir:2,t:0}; musicMode="boss"; }
+function spawnFinalBoss(){ finalBoss={x:250,y:40,hp:700,dir:3,t:0}; musicMode="final"; }
+
+/* ================= UPDATE ================= */
+function update(){
+  shootCD--;
+
+  // movement
+  if(keys["ArrowLeft"]) player.x-=upgrades.speed;
+  if(keys["ArrowRight"]) player.x+=upgrades.speed;
+  if(keys["ArrowUp"]) player.y-=upgrades.speed;
+  if(keys["ArrowDown"]) player.y+=upgrades.speed;
+  if(keys[" "]) shoot();
+
+  // spawn enemies
+  if(Math.random()<0.02) spawnCow();
+  if(Math.random()<0.005) spawnSponge();
+
+  // heals every 10 sec (reduced)
+  if(Date.now()-lastHeal>10000){
+    heals.push({x:Math.random()*750,y:-20});
+    lastHeal=Date.now();
+  }
+
+  // bosses
+  if(!boss && Date.now()-startTime>60000) spawnBoss();
+  if(!finalBoss && Date.now()-startTime>300000) spawnFinalBoss();
+
+  // bullets
+  bullets.forEach(b=>b.y+=b.dy);
+  bullets=bullets.filter(b=>b.y>0);
+
+  // enemy bullets
+  enemyBullets.forEach(b=>{b.x+=b.dx;b.y+=b.dy;});
+  enemyBullets=enemyBullets.filter(b=>b.y<600&&b.x>0&&b.x<800);
+
+  // cows random bullets only
+  cows.forEach(c=>{
+    c.y+=1;
+    if(Math.random()<0.04){
+      enemyBullets.push({
+        x:c.x,y:c.y,
+        dx:(Math.random()-0.5)*4,
+        dy:3+Math.random()*2
+      });
+    }
+  });
+
+  // sponge enemies random bullets only
+  spongeEnemies.forEach(e=>{
+    e.y+=0.7;
+    if(Math.random()<0.03){
+      enemyBullets.push({
+        x:e.x,y:e.y,
+        dx:(Math.random()-0.5)*5,
+        dy:4
+      });
+    }
+  });
+
+  // boss logic (shoots randomly)
+  if(boss){
+    boss.x+=boss.dir;
+    if(boss.x<0||boss.x>700) boss.dir*=-1;
+    boss.t++;
+    if(boss.t%50===0){
+      for(let i=-2;i<=2;i++){
+        enemyBullets.push({x:boss.x+40,y:boss.y+40,dx:i*2,dy:5});
+      }
+    }
+  }
+
+  // final boss
+  if(finalBoss){
+    finalBoss.x+=finalBoss.dir;
+    if(finalBoss.x<0||finalBoss.x>650) finalBoss.dir*=-1;
+    finalBoss.t++;
+    if(finalBoss.t%30===0){
+      for(let i=0;i<8;i++){
+        let angle=i*(Math.PI/4);
+        enemyBullets.push({
+          x:finalBoss.x+50,y:finalBoss.y+50,
+          dx:Math.cos(angle)*4,dy:Math.sin(angle)*4
+        });
+      }
+    }
+  }
+
+  // collisions
+  bullets.forEach(b=>{
+    cows.forEach(c=>{ if(Math.abs(b.x-c.x)<20&&Math.abs(b.y-c.y)<20){c.hp-=upgrades.damage;b.y=-100;} });
+    spongeEnemies.forEach(e=>{ if(Math.abs(b.x-e.x)<25&&Math.abs(b.y-e.y)<25){e.hp-=upgrades.damage;b.y=-100;} });
+    if(boss && Math.abs(b.x-boss.x)<50&&Math.abs(b.y-boss.y)<50){boss.hp-=upgrades.damage;b.y=-100;}
+    if(finalBoss && Math.abs(b.x-finalBoss.x)<60&&Math.abs(b.y-finalBoss.y)<60){finalBoss.hp-=upgrades.damage;b.y=-100;}
+  });
+
+  cows=cows.filter(c=>c.hp>0&&c.y<600);
+  spongeEnemies=spongeEnemies.filter(e=>e.hp>0&&e.y<600);
+  if(boss && boss.hp<=0){boss=null; musicMode="normal";}
+  if(finalBoss && finalBoss.hp<=0){ alert("YOU BEAT THE GAME 🔥"); location.reload(); }
+
+  // player hit
+  enemyBullets.forEach(b=>{ if(Math.abs(b.x-player.x)<15&&Math.abs(b.y-player.y)<15){ player.hp--; } });
+
+  // heals
+  heals.forEach(h=>{
+    h.y+=1;
+    if(Math.abs(h.x-player.x)<20&&Math.abs(h.y-player.y)<20){ player.hp=Math.min(100,player.hp+20); h.y=999; }
+  });
+
+  if(player.hp<=0){ alert("GAME OVER"); location.reload(); }
+}
+
+/* ================= DRAW ================= */
+function draw(){
+  ctx.clearRect(0,0,800,600);
+  ctx.font="28px Arial";
+  ctx.fillText("🛸",player.x,player.y);
+  cows.forEach(c=>ctx.fillText("🐄",c.x,c.y));
+  spongeEnemies.forEach(e=>ctx.fillText("🧽",e.x,e.y));
+  if(boss) ctx.fillText("🎤",boss.x,boss.y);
+  if(finalBoss) ctx.fillText("👹",finalBoss.x,finalBoss.y);
+  heals.forEach(h=>ctx.fillText("❤️",h.x,h.y));
+  bullets.forEach(b=>{ if(b.type==="pizza") ctx.fillText("🍕",b.x,b.y); else { ctx.fillStyle="lime"; ctx.fillRect(b.x,b.y,5,10); } });
+  ctx.fillStyle="red";
+  enemyBullets.forEach(b=>ctx.fillRect(b.x,b.y,5,5));
+  ctx.fillStyle="white";
+  ctx.fillText("HP:"+player.hp,10,20);
+}
+
+/* ================= LOOP ================= */
+function loop(){ update(); draw(); requestAnimationFrame(loop); }
+loop();
+</script>
+</body>
+</html>
